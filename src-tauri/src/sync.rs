@@ -12,8 +12,9 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 pub const SUBCARPETA: &str = "netrunner-panel";
-/// Las marcas de borrado se conservan 30 días para que se propaguen.
-pub const VIDA_MARCAS_MS: i64 = 30 * 24 * 3600 * 1000;
+/// Las marcas de borrado se conservan 365 días para que se propaguen (también a un equipo que
+/// pase semanas sin sincronizar). Pesan poco: se guardan con el texto vacío.
+pub const VIDA_MARCAS_MS: i64 = 365 * 24 * 3600 * 1000;
 
 pub fn ahora_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -66,7 +67,8 @@ pub fn fusionar_lista<T: Clone>(
 static BLOQUEADAS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// Carga un JSON local. No existe: `None`. Ilegible tras 3 intentos: `None` y la ruta
-/// queda bloqueada para escritura. Corrupto: se aparta como `<nombre>.corrupto.json` y `None`.
+/// queda bloqueada para escritura. Corrupto: se aparta como `<nombre>.corrupto-<ms>.json` y
+/// `None` (con la hora en el nombre, una segunda avería no pisa la copia anterior).
 pub fn cargar_json<T: DeserializeOwned>(ruta: &Path) -> Option<T> {
     let mut intento = 1;
     let texto = loop {
@@ -87,7 +89,7 @@ pub fn cargar_json<T: DeserializeOwned>(ruta: &Path) -> Option<T> {
     match serde_json::from_str(&texto) {
         Ok(v) => Some(v),
         Err(_) => {
-            let _ = std::fs::rename(ruta, ruta.with_extension("corrupto.json"));
+            let _ = std::fs::rename(ruta, ruta.with_extension(format!("corrupto-{}.json", ahora_ms())));
             None
         }
     }
@@ -194,8 +196,16 @@ mod pruebas {
         let r = d.join("b.json");
         std::fs::write(&r, "{ roto").unwrap();
         assert!(cargar_json::<Value>(&r).is_none());
-        assert!(d.join("b.corrupto.json").exists());
         assert!(!r.exists());
+        // Una segunda avería no pisa la primera copia
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::fs::write(&r, "{ roto otra vez").unwrap();
+        assert!(cargar_json::<Value>(&r).is_none());
+        let copias = std::fs::read_dir(&d)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("b.corrupto-"))
+            .count();
+        assert_eq!(copias, 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 

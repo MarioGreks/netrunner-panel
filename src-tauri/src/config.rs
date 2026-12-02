@@ -155,7 +155,7 @@ fn ruta(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// Lee la configuración; si falta, usa los valores por defecto; si está corrupta, se
-/// aparta como `config.corrupto.json` y se usan los valores por defecto.
+/// aparta como `config.corrupto-<ms>.json` y se usan los valores por defecto.
 pub fn cargar(app: &AppHandle) -> Config {
     ruta(app)
         .and_then(|r| crate::sync::cargar_json::<Config>(&r))

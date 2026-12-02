@@ -88,7 +88,7 @@ Los datos personales no salen de tu equipo salvo para hablar con los servicios q
 **Qué se guarda y dónde**
 - Los widgets colocados, su posición, tamaño y opacidad se guardan en `widgets.json`, en esa misma carpeta.
 - La configuración (incluida la URL ICS), las notas, los accesos, las cuentas atrás y las últimas copias del tiempo y de la agenda se guardan solo en tu carpeta de datos de la aplicación, en AppData. Desde AJUSTES puedes abrir esa carpeta.
-- Si sincronizas las notas, se copian además en la carpeta de OneDrive que elijas.
+- Si sincronizas las notas, se copian además en la carpeta de OneDrive que elijas, junto con las cuentas atrás y algunos ajustes: la URL ICS, la ciudad y los remitentes VIP y palabras clave del correo. Ten en cuenta que la URL ICS da acceso a tu calendario a quien la tenga.
 - Si usas la conexión con Microsoft Graph, los tokens se guardan en el Administrador de credenciales de Windows, nunca en archivos de configuración.
 - CONSUMO lee en local tus límites (`~/.claude/statusbar`) y las transcripciones de Claude Code (`~/.claude/projects`); de ellas solo saca tokens, modelo, proyecto y tipo de tarea, nunca el texto. Si eliges una carpeta de sincronización, publica ahí ese resumen por equipo y el archivo semanal.
 

@@ -4,7 +4,7 @@
 //!
 //! Se sincronizan entre equipos con `<carpeta>/netrunner-panel/cuentas.json`. La fusión
 //! va por `id_evento`: gana la `modificada` más reciente y, si empatan, el borrado.
-//! Desmarcar deja una marca de borrado (`borrada`) durante 30 días para que se propague;
+//! Desmarcar deja una marca de borrado (`borrada`) durante 365 días para que se propague;
 //! las cuentas cuyo inicio ya pasó se purgan siempre.
 //!
 //! Reconciliación (ver `reconciliar_lista`): se casa por `id_evento`; si no aparece, por
@@ -170,7 +170,7 @@ pub fn fusionar(local: &[Cuenta], remoto: &[Cuenta]) -> Vec<Cuenta> {
     r
 }
 
-/// Quita las cuentas cuyo inicio ya pasó y las marcas de borrado de más de 30 días.
+/// Quita las cuentas cuyo inicio ya pasó y las marcas de borrado de más de 365 días.
 pub fn purgar(cuentas: &mut Vec<Cuenta>, ahora: i64) {
     let limite = ahora - VIDA_MARCAS_MS;
     cuentas.retain(|c| c.inicio.timestamp_millis() > ahora && !(c.borrada && c.modificada < limite));
@@ -184,7 +184,7 @@ fn ruta(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join(ARCHIVO))
 }
 
-/// Carga el archivo; si está corrupto, lo aparta como `cuentas.corrupto.json`; si no se
+/// Carga el archivo; si está corrupto, lo aparta como `cuentas.corrupto-<ms>.json`; si no se
 /// puede leer, queda protegido contra sobrescritura (ver `sync::cargar_json`).
 fn cargar(app: &AppHandle) -> Vec<Cuenta> {
     let mut v: Vec<Cuenta> = ruta(app).and_then(|r| sync::cargar_json(&r)).unwrap_or_default();
@@ -502,9 +502,9 @@ mod pruebas {
         let dia = 24 * 3600 * 1000;
         let mut v = vec![
             con(cuenta("p|1", "p", "Pasada", en(-1, 9)), ahora_ms - dia, false),
-            con(cuenta("v|1", "v", "", en(20, 9)), ahora_ms - 31 * dia, true),
-            con(cuenta("r|1", "r", "", en(20, 9)), ahora_ms - 29 * dia, true),
-            con(cuenta("f|1", "f", "Futura", en(20, 9)), ahora_ms - 90 * dia, false),
+            con(cuenta("v|1", "v", "", en(20, 9)), ahora_ms - 366 * dia, true),
+            con(cuenta("r|1", "r", "", en(20, 9)), ahora_ms - 364 * dia, true),
+            con(cuenta("f|1", "f", "Futura", en(20, 9)), ahora_ms - 900 * dia, false),
         ];
         purgar(&mut v, ahora_ms);
         assert_eq!(v.iter().map(|c| c.id_evento.as_str()).collect::<Vec<_>>(), vec!["r|1", "f|1"]);

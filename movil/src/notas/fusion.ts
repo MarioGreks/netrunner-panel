@@ -24,7 +24,7 @@ export interface Datos {
   notas: Nota[];
 }
 
-export const VIDA_MARCAS_MS = 30 * 24 * 3600 * 1000;
+export const VIDA_MARCAS_MS = 365 * 24 * 3600 * 1000;
 
 /** El remoto gana si su `modificada` es mayor; en empate gana el borrado; si no, se queda el local. */
 export function ganaRemota(lMod: number, lBorr: boolean, rMod: number, rBorr: boolean): boolean {
@@ -53,7 +53,15 @@ export function fusionar(local: Datos, remoto: Datos): Datos {
   return { tareas: fusionarLista(local.tareas, remoto.tareas), notas: fusionarLista(local.notas, remoto.notas) };
 }
 
-/** Devuelve una copia sin las marcas de borrado con más de 30 días. */
+/**
+ * Marca de tiempo de un cambio local: la hora actual, pero siempre por encima de la versión anterior,
+ * para que el cambio gane aunque esa versión viniera de un equipo con el reloj adelantado (como `sello` en notas.rs).
+ */
+export function sello(ahora: number, anterior: number): number {
+  return Math.max(ahora, anterior + 1);
+}
+
+/** Devuelve una copia sin las marcas de borrado con más de 365 días. */
 export function purgar(datos: Datos, ahora: number): Datos {
   const limite = ahora - VIDA_MARCAS_MS;
   return {

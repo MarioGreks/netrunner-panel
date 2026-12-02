@@ -62,26 +62,26 @@ fn pct_en_ventana() {
 
 #[test]
 fn estimaciones_de_hoy() {
-    let e = estimar_hoy(50.0, R, 3.5 * D, Some(40.0), &[]).unwrap();
+    let e = estimar_hoy(50.0, R, 3.5 * D, Some(40.0), &[], None).unwrap();
     assert!(cerca(e.gastado, 10.0));
     assert!((e.estimado - 17.142857).abs() < 1e-4);
     assert!((e.riesgo - 0.04761904444444444).abs() < 1e-4);
-    assert_eq!(estimar_hoy(90.0, R, 3.5 * D, Some(60.0), &[]).unwrap().riesgo, 1.0);
-    assert_eq!(estimar_hoy(90.0, R, 6.5 * D, Some(60.0), &[]).unwrap().riesgo, 0.0);
-    assert!(estimar_hoy(5.0, R, 0.05 * D, None, &[]).is_none());
+    assert_eq!(estimar_hoy(90.0, R, 3.5 * D, Some(60.0), &[], None).unwrap().riesgo, 1.0);
+    assert_eq!(estimar_hoy(90.0, R, 6.5 * D, Some(60.0), &[], None).unwrap().riesgo, 0.0);
+    assert!(estimar_hoy(5.0, R, 0.05 * D, None, &[], None).is_none());
     assert!(cerca(
-        estimar_hoy(50.0, R, 3.5 * D, None, &[]).unwrap().gastado,
+        estimar_hoy(50.0, R, 3.5 * D, None, &[], None).unwrap().gastado,
         7.142857142857143
     ));
     // media móvil: pesos 1, 1/2, 1/4... para lo anterior y 2 × fracción para lo actual
     assert!(cerca(ritmo_medio(&[20.0, 10.0], 0.0, 0.0), 25.0 / 1.5));
-    let e = estimar_hoy(50.0, R, 3.5 * D, Some(40.0), &[10.0, 10.0, 10.0]).unwrap();
+    let e = estimar_hoy(50.0, R, 3.5 * D, Some(40.0), &[10.0, 10.0, 10.0], None).unwrap();
     let rd = e.ritmo_dia.unwrap();
     assert!(cerca(rd, 37.5 / 2.75) && cerca(e.estimado, 10.0 + 0.5 * rd));
     // justo al cambiar de día: 0,5 % en la 1.ª hora
-    let est = estimar_hoy(50.0, R, 3.05 * D, Some(49.5), &[10.0, 10.0, 10.0]).unwrap().estimado;
+    let est = estimar_hoy(50.0, R, 3.05 * D, Some(49.5), &[10.0, 10.0, 10.0], None).unwrap().estimado;
     assert!(est < 14.0);
-    assert!(estimar_hoy(50.0, R, 3.05 * D, Some(49.5), &[]).unwrap().estimado > 14.0);
+    assert!(estimar_hoy(50.0, R, 3.05 * D, Some(49.5), &[], None).unwrap().estimado > 14.0);
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn estado_completo() {
         semanal: Some(ven(44.0, r7)),
         ts,
     };
-    let e = calcular_estado(&uso, &[], &[], ts + 60.0);
+    let e = calcular_estado(&uso, &[], &[], &[], ts + 60.0);
     assert!(!e.sin_datos);
     assert_eq!(e.antiguedad, Some(60));
     assert_eq!(e.semanal.pct, 44.0);
@@ -255,8 +255,8 @@ fn estado_completo() {
     assert!(e.semanal.texto_semana.as_deref().unwrap().starts_with("acabas en ~"));
     assert!(e.cinco_horas.texto_ritmo.as_deref().unwrap().starts_with("a este ritmo acabas en "));
     // datos de más de 6 h, o sin ventanas: «sin datos»
-    assert!(calcular_estado(&uso, &[], &[], ts + 6.0 * 3600.0 + 1.0).sin_datos);
-    assert!(calcular_estado(&Uso::default(), &[], &[], ts).sin_datos);
+    assert!(calcular_estado(&uso, &[], &[], &[], ts + 6.0 * 3600.0 + 1.0).sin_datos);
+    assert!(calcular_estado(&Uso::default(), &[], &[], &[], ts).sin_datos);
     // el JSON de salida usa camelCase
     let j = serde_json::to_value(&e).unwrap();
     assert!(j.get("sinDatos").is_some() && j.get("cincoHoras").is_some());
@@ -282,4 +282,94 @@ fn origenes_de_vista_se_suman_sin_apagarse_entre_si() {
     assert!(!o.alguno());
     assert!(!o.fijar("otra", true));
     assert!(!o.alguno());
+}
+
+#[test]
+fn proyeccion_por_peso() {
+    let d = D;
+    let h5 = 18_000.0;
+    let cb = [
+        (10.0 * d - 1.0, 100.0),
+        (10.0 * d, 7.0),
+        (9.0 * d, 3.0),
+        (9.0 * d - 1.0, 5.0),
+        (7.0 * d, 11.0),
+        (2.0 * d, 50.0),
+        (11.0 * d, 9.0),
+    ];
+    assert_eq!(pesos_por_ventana(&cb, 10.0 * d, d, 4), vec![103.0, 5.0, 11.0, 0.0]);
+    let p7 = pesos_por_ventana(&cb, 10.0 * d, d, 7);
+    assert!(p7.len() == 7 && p7[6] == 0.0);
+    assert_eq!(pesos_por_ventana(&cb, 10.0 * d, d, 2), vec![103.0, 5.0]);
+    assert_eq!(pesos_por_ventana(&[], 10.0 * d, h5, 3), vec![0.0, 0.0, 0.0]);
+    assert_eq!(
+        pesos_por_ventana(&[(10.0 * d - h5, 4.0)], 10.0 * d, h5, 2),
+        vec![4.0, 0.0]
+    );
+
+    assert_eq!(peso_actual(&cb, 10.0 * d, 10.0 * d + 1.0), 7.0);
+    assert_eq!(peso_actual(&cb, 10.0 * d, 10.0 * d), 0.0);
+    assert_eq!(peso_actual(&cb, 10.0 * d, 12.0 * d), 16.0);
+
+    assert!(cerca(calibrar_k(&[10.0, 20.0, 30.0], &[100.0, 200.0, 300.0], 3).unwrap(), 0.1));
+    assert_eq!(calibrar_k(&[10.0, 20.0], &[100.0, 200.0], 3), None);
+    assert_eq!(calibrar_k(&[], &[], 3), None);
+    let k = calibrar_k(&[10.0, 0.0, 20.0, 30.0, 5.0], &[100.0, 50.0, 200.0, 300.0, 0.0], 3).unwrap();
+    assert!(cerca(k, 0.1));
+    assert_eq!(calibrar_k(&[10.0, 0.0, 20.0], &[100.0, 50.0, 200.0], 3), None);
+    assert!(cerca(calibrar_k(&[10.0, 20.0], &[100.0, 200.0], 2).unwrap(), 0.1));
+
+    let k = 0.05;
+    let pp = [10.0, 20.0, 5.0];
+    let en_peso: Vec<f64> = pp.iter().map(|p| p / k).collect();
+    assert!(cerca(
+        ritmo_por_peso(&en_peso, 4.0 / k, 0.3, Some(k)).unwrap(),
+        ritmo_medio(&pp, 4.0, 0.3)
+    ));
+    assert_eq!(ritmo_por_peso(&[1.0, 2.0], 1.0, 0.5, None), None);
+    assert_eq!(ritmo_por_peso(&[1.0, 2.0], 1.0, 0.5, Some(0.0)), None);
+
+    let ma: Vec<Muestra> = (0..6).map(|k| (k as f64 * d, R, 10.0 * k as f64)).collect();
+    assert_eq!(gastos_previos(&ma, R, 5.5 * d), vec![10.0; 5]);
+    assert_eq!(
+        gastos_previos_alineados(&ma, R, 5.5 * d),
+        vec![10.0, 10.0, 10.0, 10.0, 10.0, 0.0, 0.0]
+    );
+    assert_eq!(gastos_previos_alineados(&[], R, 3.0 * d), vec![0.0; 7]);
+
+    let mut cd: Vec<(f64, f64)> = (0..5).map(|k| (k as f64 * d + 100.0, 100.0)).collect();
+    cd.push((5.0 * d + 100.0, 50.0));
+    let rd = ritmo_dia_peso(&ma, &cd, R, 5.5 * d).unwrap();
+    assert!(cerca(rd, ritmo_medio(&[10.0; 5], 5.0, 0.5)));
+    assert_eq!(ritmo_dia_peso(&ma, &[], R, 5.5 * d), None);
+    assert_eq!(ritmo_dia_peso(&ma, &cd[..2], R, 5.5 * d), None);
+
+    let e = estimar_hoy(50.0, R, 3.5 * d, Some(40.0), &[], Some(12.0)).unwrap();
+    assert_eq!(e.ritmo_dia, Some(12.0));
+    assert!(cerca(e.estimado, 16.0) && cerca(e.gastado, 10.0));
+    let e2 = estimar_hoy(50.0, R, 3.5 * d, Some(40.0), &[10.0, 10.0, 10.0], Some(12.0)).unwrap();
+    assert_eq!((e2.ritmo_dia, e2.estimado, e2.gastado), (e.ritmo_dia, e.estimado, e.gastado));
+    let sin = estimar_hoy(50.0, R, 3.5 * d, Some(40.0), &[10.0, 10.0, 10.0], None).unwrap();
+    let viejo = estimar_hoy(50.0, R, 3.5 * d, Some(40.0), &[10.0, 10.0, 10.0], None).unwrap();
+    assert_eq!((sin.ritmo_dia, sin.estimado), (viejo.ritmo_dia, viejo.estimado));
+    assert!(cerca(sin.ritmo_dia.unwrap(), 37.5 / 2.75));
+
+    // 5 h: ventanas anteriores con % y peso proporcional (k = 0,1)
+    let reset = 100_000.0;
+    let mut m5: Vec<Muestra> = Vec::new();
+    let mut cubos: Vec<(f64, f64)> = Vec::new();
+    for (w, p) in [(40_000.0, 10.0), (60_000.0, 20.0), (80_000.0, 30.0)] {
+        m5.push((w - 1000.0, w, p));
+        cubos.push((w - h5, p * 10.0));
+    }
+    cubos.push((83_000.0, 150.0));
+    let r = ritmo_5h_peso(&m5, &cubos, reset, 91_000.0, 0.5).unwrap();
+    let esperado = ritmo_medio(&[30.0, 20.0, 10.0], 15.0, 0.5);
+    assert!((r - esperado).abs() < 1e-9);
+    // una ventana anterior al primer cubo (sin cubos) se descarta: el resultado no baja
+    m5.push((19_000.0, 20_000.0, 50.0));
+    let r2 = ritmo_5h_peso(&m5, &cubos, reset, 91_000.0, 0.5).unwrap();
+    assert!((r2 - esperado).abs() < 1e-9);
+    assert!(r2 > ritmo_medio(&[30.0, 20.0, 10.0, 0.0], 15.0, 0.5) * 0.1);
+    assert_eq!(ritmo_5h_peso(&m5, &[], reset, 91_000.0, 0.5), None);
 }

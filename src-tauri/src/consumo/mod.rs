@@ -94,6 +94,7 @@ pub fn calcular_estado(
     uso: &Uso,
     hist: &[Muestra],
     hist5: &[Muestra],
+    pesos: &[(f64, f64)],
     ahora: f64,
 ) -> EstadoConsumo {
     let uso = renovar_ventanas(uso, ahora);
@@ -102,8 +103,8 @@ pub fn calcular_estado(
     EstadoConsumo {
         sin_datos: !hay_ventanas || uso.ts <= 0.0 || ahora - uso.ts > VIEJO,
         antiguedad,
-        semanal: calcular_semanal(uso.semanal.as_ref(), hist, ahora),
-        cinco_horas: calcular_cinco(uso.cinco_horas.as_ref(), hist5, ahora),
+        semanal: calcular_semanal(uso.semanal.as_ref(), hist, pesos, ahora),
+        cinco_horas: calcular_cinco(uso.cinco_horas.as_ref(), hist5, pesos, ahora),
     }
 }
 
@@ -119,6 +120,8 @@ struct Interno {
     hist5: Vec<Muestra>,
     todas: Vec<Muestra>,
     todas5: Vec<Muestra>,
+    /// (inicio, peso) de los cubos de todos los equipos de los últimos 9 días, para la proyección por peso.
+    pesos: Vec<(f64, f64)>,
     /// Firma de los ficheros de los otros equipos que se fusionaron por última vez.
     firma_otros: Option<u64>,
     /// El `consumo.json` propio no se pudo publicar del todo (Consumo.exe abierto, OneDrive a medias).
@@ -222,7 +225,7 @@ fn consumo_en_marcha() -> bool {
 
 fn calcular_ahora(c: &Consumo) -> EstadoConsumo {
     let g = c.interno.lock().unwrap_or_else(|e| e.into_inner());
-    calcular_estado(&g.uso, &g.todas, &g.todas5, ahora_s())
+    calcular_estado(&g.uso, &g.todas, &g.todas5, &g.pesos, ahora_s())
 }
 
 /// Estado actual del consumo (los cálculos dependen de la hora: se hacen al pedirlos).
@@ -588,6 +591,7 @@ fn hilo_lector(app: &AppHandle) {
         *bloquear(&d.ultima_lectura) = Some(Instant::now());
         d.leyendo.store(false, Ordering::SeqCst);
         let _ = app.emit("consumo://detalle", ());
+        let _ = app.emit("consumo://estado", calcular_ahora(&c));
         if archivado {
             let _ = app.emit("consumo://archivo", ());
         }
@@ -637,7 +641,12 @@ fn ciclo_detalle_con(
     listas.extend(otros_det.iter().map(|o| &o.cubos[..]));
     let todos = unir_cubos(&listas);
     let (todas, reset, pct) = {
-        let g = bloquear(&c.interno);
+        let mut g = bloquear(&c.interno);
+        g.pesos = todos
+            .iter()
+            .filter(|x| x.inicio >= ahora - 9.0 * 86_400.0)
+            .map(|x| (x.inicio, x.peso))
+            .collect();
         let sev = renovar_ventanas(&g.uso, ahora).semanal;
         (g.todas.clone(), sev.as_ref().and_then(|v| v.resets_at), sev.map(|v| v.pct))
     };

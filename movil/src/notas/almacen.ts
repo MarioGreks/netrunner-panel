@@ -12,10 +12,10 @@ export async function cargarCopia(): Promise<Datos> {
   try {
     return normalizar(JSON.parse(await f.text()));
   } catch {
-    // se aparta para no pisarla con una copia vacía
+    // se aparta para no pisarla con una copia vacía (con la hora en el nombre: no pisa una copia anterior)
     try {
-      const c = new File(Paths.document, 'notas.corrupto.json');
-      f.move(c, { overwrite: true });
+      const c = new File(Paths.document, `notas.corrupto-${Date.now()}.json`);
+      f.move(c);
     } catch {
       // sin más
     }

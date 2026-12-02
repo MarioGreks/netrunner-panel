@@ -41,7 +41,7 @@ fn ruta(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join(ARCHIVO))
 }
 
-/// Carga el archivo; si está corrupto, lo aparta como `interfaz.corrupto.json`; si no se
+/// Carga el archivo; si está corrupto, lo aparta como `interfaz.corrupto-<ms>.json`; si no se
 /// puede leer, queda protegido contra sobrescritura (ver `sync::cargar_json`).
 fn cargar(app: &AppHandle) -> Interfaz {
     ruta(app).and_then(|r| sync::cargar_json(&r)).unwrap_or_default()

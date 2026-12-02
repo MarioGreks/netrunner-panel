@@ -258,7 +258,7 @@ fn ruta(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// Carga los accesos ordenados; si el archivo está corrupto, lo aparta como
-/// `accesos.corrupto.json`; si no se puede leer, queda protegido contra sobrescritura.
+/// `accesos.corrupto-<ms>.json`; si no se puede leer, queda protegido contra sobrescritura.
 fn cargar(app: &AppHandle) -> Vec<Acceso> {
     let mut l: Vec<Acceso> = ruta(app).and_then(|r| crate::sync::cargar_json(&r)).unwrap_or_default();
     l.sort_by_key(|a| a.orden);

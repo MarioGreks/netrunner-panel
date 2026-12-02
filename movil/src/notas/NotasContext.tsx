@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { useConexion } from '../ConexionContext';
 import { NoAlcanzable, TokenInvalido, sincronizarNotas } from '../panel';
 import { cargarCopia, cargarUltimaSync, guardarCopia, guardarUltimaSync } from './almacen';
-import { esDatosLegible, fusionar, normalizar, purgar, type Datos, type Nota, type Tarea } from './fusion';
+import { esDatosLegible, fusionar, normalizar, purgar, sello, type Datos, type Nota, type Tarea } from './fusion';
 
 const RETARDO_CAMBIO = 2000;
 const INTERVALO_SYNC = 5 * 60 * 1000;
@@ -194,22 +194,22 @@ export function NotasProvider({ children }: { children: ReactNode }) {
           tareas: [...d.tareas, { id: Crypto.randomUUID(), texto: limpio, hecha: false, orden: maxOrden(d) + 1, creada: ahora, modificada: ahora, borrada: false }],
         }));
       },
-      editarTarea: (id, texto) => mutar((d, ahora) => ({ ...d, tareas: d.tareas.map((x) => (x.id === id ? { ...x, texto, modificada: ahora, borrada: false } : x)) })),
+      editarTarea: (id, texto) => mutar((d, ahora) => ({ ...d, tareas: d.tareas.map((x) => (x.id === id ? { ...x, texto, modificada: sello(ahora, x.modificada), borrada: false } : x)) })),
       alternarTarea: (id) =>
         mutar((d, ahora) => ({
           ...d,
           tareas: d.tareas.map((x) =>
-            x.id !== id ? x : { ...x, hecha: !x.hecha, orden: x.hecha ? maxOrden(d) + 1 : x.orden, modificada: ahora, borrada: false },
+            x.id !== id ? x : { ...x, hecha: !x.hecha, orden: x.hecha ? maxOrden(d) + 1 : x.orden, modificada: sello(ahora, x.modificada), borrada: false },
           ),
         })),
-      borrarTarea: (id) => mutar((d, ahora) => ({ ...d, tareas: d.tareas.map((x) => (x.id === id ? { ...x, borrada: true, texto: '', modificada: ahora } : x)) })),
+      borrarTarea: (id) => mutar((d, ahora) => ({ ...d, tareas: d.tareas.map((x) => (x.id === id ? { ...x, borrada: true, texto: '', modificada: sello(ahora, x.modificada) } : x)) })),
       crearNota: (titulo, cuerpo) => {
         const id = Crypto.randomUUID();
         mutar((d, ahora) => ({ ...d, notas: [...d.notas, { id, titulo, cuerpo, creada: ahora, modificada: ahora, borrada: false }] }));
         return id;
       },
-      editarNota: (id, titulo, cuerpo) => mutar((d, ahora) => ({ ...d, notas: d.notas.map((x) => (x.id === id ? { ...x, titulo, cuerpo, modificada: ahora, borrada: false } : x)) })),
-      borrarNota: (id) => mutar((d, ahora) => ({ ...d, notas: d.notas.map((x) => (x.id === id ? { ...x, borrada: true, titulo: '', cuerpo: '', modificada: ahora } : x)) })),
+      editarNota: (id, titulo, cuerpo) => mutar((d, ahora) => ({ ...d, notas: d.notas.map((x) => (x.id === id ? { ...x, titulo, cuerpo, modificada: sello(ahora, x.modificada), borrada: false } : x)) })),
+      borrarNota: (id) => mutar((d, ahora) => ({ ...d, notas: d.notas.map((x) => (x.id === id ? { ...x, borrada: true, titulo: '', cuerpo: '', modificada: sello(ahora, x.modificada) } : x)) })),
     };
   }, [datos, sincronizando, ultimaSync, error, aviso, sincronizar, mutar]);
 

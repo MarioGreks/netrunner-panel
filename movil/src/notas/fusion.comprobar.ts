@@ -1,7 +1,7 @@
 // Comprobaciones de la fusión (equivalentes a los tests de notas.rs). No se importa desde app/.
 // Se ejecuta compilando con tsc a un directorio temporal y lanzando node.
 import assert from 'node:assert';
-import { esDatosLegible, fusionar, igual, normalizar, purgar, type Datos, type Nota, type Tarea } from './fusion';
+import { esDatosLegible, fusionar, igual, normalizar, purgar, sello, type Datos, type Nota, type Tarea } from './fusion';
 
 const tarea = (id: string, texto: string, modificada: number, borrada: boolean): Tarea => ({ id, texto, hecha: false, orden: 0, creada: 0, modificada, borrada });
 const nota = (id: string, titulo: string, modificada: number, borrada: boolean): Nota => ({ id, titulo, cuerpo: '', creada: 0, modificada, borrada });
@@ -53,12 +53,21 @@ prueba('empate sin borrados: se queda la local', () => {
   const f = fusionar(datosT([tarea('a', 'L', 10, false)]), datosT([tarea('a', 'R', 10, false)]));
   assert.strictEqual(f.tareas[0]!.texto, 'L');
 });
-prueba('purga marcas de más de 30 días', () => {
+prueba('cambio local gana a versión con reloj adelantado', () => {
+  const ahora = 1_000_000;
+  const adelantada = ahora + 180_000;
+  const editada = datosT([tarea('a', 'editada aquí', sello(ahora, adelantada), false)]);
+  const remoto = datosT([tarea('a', 'vieja', adelantada, false)]);
+  assert.strictEqual(fusionar(editada, remoto).tareas[0]!.texto, 'editada aquí');
+  assert.strictEqual(fusionar(remoto, editada).tareas[0]!.texto, 'editada aquí');
+  assert.strictEqual(sello(ahora, ahora - 5), ahora);
+});
+prueba('purga marcas de más de 365 días', () => {
   const dia = 24 * 3600 * 1000;
-  const ahora = 100 * dia;
+  const ahora = 1000 * dia;
   const d: Datos = {
-    tareas: [tarea('vieja', '', ahora - 31 * dia, true), tarea('reciente', '', ahora - 29 * dia, true), tarea('viva_antigua', 'x', ahora - 90 * dia, false)],
-    notas: [nota('n_vieja', '', ahora - 40 * dia, true), nota('n_viva', 'x', ahora - 40 * dia, false)],
+    tareas: [tarea('vieja', '', ahora - 366 * dia, true), tarea('reciente', '', ahora - 364 * dia, true), tarea('viva_antigua', 'x', ahora - 900 * dia, false)],
+    notas: [nota('n_vieja', '', ahora - 400 * dia, true), nota('n_viva', 'x', ahora - 400 * dia, false)],
   };
   const p = purgar(d, ahora);
   assert.deepStrictEqual(p.tareas.map((t) => t.id), ['reciente', 'viva_antigua']);

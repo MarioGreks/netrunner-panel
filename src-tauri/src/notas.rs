@@ -4,7 +4,7 @@
 //! El archivo compartido es `<carpeta>/netrunner-panel/notas.json`. La sincronización
 //! fusiona elemento a elemento (por id) en lugar de quedarse con el archivo más nuevo,
 //! de modo que cambios distintos hechos en dos equipos no se pisan. Los borrados se
-//! guardan como marcas (`borrada`) durante 30 días para que se propaguen.
+//! guardan como marcas (`borrada`) durante 365 días para que se propaguen.
 //!
 //! Este módulo también aloja el **planificador único** de la sincronización entre
 //! equipos: cada ejecución sincroniza notas y tareas, cuentas atrás, interfaz y
@@ -103,7 +103,14 @@ pub fn fusionar(local: &Datos, remoto: &Datos) -> Datos {
     }
 }
 
-/// Elimina las marcas de borrado con más de 30 días.
+/// Marca de tiempo de un cambio local: la hora actual, pero siempre por encima de la versión
+/// anterior. Así un cambio hecho aquí gana a la versión que tenía, aunque esa llegara de un
+/// equipo con el reloj adelantado.
+pub fn sello(ahora: i64, anterior: i64) -> i64 {
+    ahora.max(anterior + 1)
+}
+
+/// Elimina las marcas de borrado con más de 365 días.
 pub fn purgar(datos: &mut Datos, ahora: i64) {
     let limite = ahora - VIDA_MARCAS_MS;
     datos.tareas.retain(|t| !(t.borrada && t.modificada < limite));
@@ -128,7 +135,7 @@ fn ruta_local(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join(ARCHIVO))
 }
 
-/// Carga el almacén local. Si está corrupto, lo aparta como `notas.corrupto.json`; si no
+/// Carga el almacén local. Si está corrupto, lo aparta como `notas.corrupto-<ms>.json`; si no
 /// se puede leer, queda protegido contra sobrescritura (ver `sync::cargar_json`).
 fn cargar_local(app: &AppHandle) -> Datos {
     ruta_local(app).and_then(|r| sync::cargar_json(&r)).unwrap_or_default()
@@ -311,6 +318,7 @@ pub fn guardar_tarea(app: AppHandle, mut tarea: Tarea) -> Result<(), String> {
     modificar(&app, |d| match d.tareas.iter_mut().find(|t| t.id == tarea.id) {
         Some(t) => {
             tarea.creada = t.creada;
+            tarea.modificada = sello(ahora, t.modificada);
             *t = tarea;
         }
         None => {
@@ -331,6 +339,7 @@ pub fn guardar_nota(app: AppHandle, mut nota: Nota) -> Result<(), String> {
     modificar(&app, |d| match d.notas.iter_mut().find(|n| n.id == nota.id) {
         Some(n) => {
             nota.creada = n.creada;
+            nota.modificada = sello(ahora, n.modificada);
             *n = nota;
         }
         None => {
@@ -348,7 +357,7 @@ pub fn borrar_tarea(app: AppHandle, id: String) -> Result<(), String> {
         if let Some(t) = d.tareas.iter_mut().find(|t| t.id == id) {
             t.borrada = true;
             t.texto.clear();
-            t.modificada = ahora;
+            t.modificada = sello(ahora, t.modificada);
         }
     })
 }
@@ -361,7 +370,7 @@ pub fn borrar_nota(app: AppHandle, id: String) -> Result<(), String> {
             n.borrada = true;
             n.titulo.clear();
             n.cuerpo.clear();
-            n.modificada = ahora;
+            n.modificada = sello(ahora, n.modificada);
         }
     })
 }
@@ -483,16 +492,29 @@ mod pruebas {
     }
 
     #[test]
-    fn purga_marcas_de_mas_de_30_dias() {
-        let ahora = 100 * 24 * 3600 * 1000;
+    fn cambio_local_gana_a_version_con_reloj_adelantado() {
+        // La versión que hay aquí vino de un equipo con el reloj 3 min adelantado
+        let ahora = 1_000_000;
+        let adelantada = ahora + 180_000;
+        let editada = tarea("a", "editada aquí", sello(ahora, adelantada), false);
+        let remoto = datos_t(vec![tarea("a", "vieja", adelantada, false)]);
+        assert_eq!(fusionar(&datos_t(vec![editada.clone()]), &remoto).tareas[0].texto, "editada aquí");
+        assert_eq!(fusionar(&remoto, &datos_t(vec![editada])).tareas[0].texto, "editada aquí");
+        // Con el reloj normal, se usa la hora actual
+        assert_eq!(sello(ahora, ahora - 5), ahora);
+    }
+
+    #[test]
+    fn purga_marcas_de_mas_de_365_dias() {
+        let ahora = 1000 * 24 * 3600 * 1000;
         let dia = 24 * 3600 * 1000;
         let mut d = Datos {
             tareas: vec![
-                tarea("vieja", "", ahora - 31 * dia, true),
-                tarea("reciente", "", ahora - 29 * dia, true),
-                tarea("viva_antigua", "x", ahora - 90 * dia, false),
+                tarea("vieja", "", ahora - 366 * dia, true),
+                tarea("reciente", "", ahora - 364 * dia, true),
+                tarea("viva_antigua", "x", ahora - 900 * dia, false),
             ],
-            notas: vec![nota("n_vieja", "", ahora - 40 * dia, true), nota("n_viva", "x", ahora - 40 * dia, false)],
+            notas: vec![nota("n_vieja", "", ahora - 400 * dia, true), nota("n_viva", "x", ahora - 400 * dia, false)],
         };
         purgar(&mut d, ahora);
         let ids: Vec<_> = d.tareas.iter().map(|t| t.id.as_str()).collect();

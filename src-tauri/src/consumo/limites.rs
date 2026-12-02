@@ -284,13 +284,14 @@ pub fn ritmo_medio(previos: &[f64], gastado: f64, fr: f64) -> f64 {
 }
 
 /// Estimación del gasto de hoy; None al empezar la semana. `base` = % al empezar el día;
-/// `previos` = % gastado en cada día anterior.
+/// `previos` = % gastado en cada día anterior; `ritmo_ext` = ritmo diario estimado por peso (manda sobre `previos`).
 pub fn estimar_hoy(
     pct: f64,
     reset: f64,
     ahora: f64,
     base: Option<f64>,
     previos: &[f64],
+    ritmo_ext: Option<f64>,
 ) -> Option<EstimHoy> {
     let dias = (ahora - (reset - SEMANA)) / DIA;
     if dias < 0.1 {
@@ -300,7 +301,9 @@ pub fn estimar_hoy(
     let fd = (dias - dia as f64).min(1.0);
     let media = pct / dias;
     let gastado = base.map_or(media * fd, |b| pct - b);
-    let (est, ritmo_dia) = if !previos.is_empty() {
+    let (est, ritmo_dia) = if let Some(r) = ritmo_ext {
+        (gastado.max(gastado + (1.0 - fd) * r), Some(r))
+    } else if !previos.is_empty() {
         let r = ritmo_medio(previos, gastado, fd);
         (gastado.max(gastado + (1.0 - fd) * r), Some(r))
     } else {
@@ -382,6 +385,19 @@ pub fn nombre_dia(t: f64, ahora: f64) -> String {
 /// % semanal gastado en cada día completo anterior (24 h contadas desde el reset), del más reciente
 /// al más antiguo, hasta 7. Cruza a la semana anterior y se salta los días sin datos.
 pub fn gastos_previos(muestras: &[Muestra], reset: f64, ahora: f64) -> Vec<f64> {
+    gastos_dia(muestras, reset, ahora).into_iter().flatten().collect()
+}
+
+/// Como `gastos_previos`, pero siempre 7 valores: 0.0 en los días sin datos (alineados con `pesos_por_ventana`).
+pub fn gastos_previos_alineados(muestras: &[Muestra], reset: f64, ahora: f64) -> Vec<f64> {
+    gastos_dia(muestras, reset, ahora)
+        .into_iter()
+        .map(|g| g.unwrap_or(0.0))
+        .collect()
+}
+
+/// % gastado en cada uno de los 7 días completos anteriores (más reciente primero); None si no hay datos.
+fn gastos_dia(muestras: &[Muestra], reset: f64, ahora: f64) -> Vec<Option<f64>> {
     let ini_sem = reset - SEMANA;
     let hoy0 = ini_sem + ((ahora - ini_sem) / DIA).floor() * DIA;
     let mut out = Vec::new();
@@ -394,11 +410,133 @@ pub fn gastos_previos(muestras: &[Muestra], reset: f64, ahora: f64) -> Vec<f64> 
         if ini.is_none() && a <= sem - SEMANA + 1.0 {
             ini = Some(0.0);
         }
-        if let (Some(f), Some(i)) = (fin, ini) {
-            out.push((f - i).max(0.0));
+        out.push(match (fin, ini) {
+            (Some(f), Some(i)) => Some((f - i).max(0.0)),
+            _ => None,
+        });
+    }
+    out
+}
+
+/// Peso de los cubos `(inicio, peso)` en cada una de las `n` ventanas de `largo` s anteriores a `ini_actual`
+/// (la ventana i es `[ini_actual - i·largo, ini_actual - (i-1)·largo)`), de la más reciente a la más antigua.
+pub fn pesos_por_ventana(pesos: &[(f64, f64)], ini_actual: f64, largo: f64, n: usize) -> Vec<f64> {
+    let mut out = vec![0.0; n];
+    for &(inicio, peso) in pesos {
+        if inicio < ini_actual {
+            let i = ((ini_actual - inicio) / largo).ceil() as usize;
+            if (1..=n).contains(&i) {
+                out[i - 1] += peso;
+            }
         }
     }
     out
+}
+
+/// Peso de los cubos de la ventana actual: los que empiezan en `[ini_actual, ahora)`.
+pub fn peso_actual(pesos: &[(f64, f64)], ini_actual: f64, ahora: f64) -> f64 {
+    pesos
+        .iter()
+        .filter(|(i, _)| *i >= ini_actual && *i < ahora)
+        .map(|(_, p)| p)
+        .sum()
+}
+
+/// Factor k (% por unidad de peso): suma de % / suma de pesos de las parejas con ambos > 0.
+/// None si hay menos de `minimo` parejas.
+pub fn calibrar_k(pcts: &[f64], pesos: &[f64], minimo: usize) -> Option<f64> {
+    let (mut sp, mut sw, mut n) = (0.0, 0.0, 0);
+    for (p, w) in pcts.iter().zip(pesos) {
+        if *p > 0.0 && *w > 0.0 {
+            sp += p;
+            sw += w;
+            n += 1;
+        }
+    }
+    (n >= minimo && n > 0 && sw > 0.0).then(|| sp / sw)
+}
+
+/// Ritmo por ventana completa estimado con el peso (media móvil de `ritmo_medio` × k). None sin k válido.
+pub fn ritmo_por_peso(previos_peso: &[f64], peso_hoy: f64, fr: f64, k: Option<f64>) -> Option<f64> {
+    let k = k.filter(|k| *k > 0.0)?;
+    Some(ritmo_medio(previos_peso, peso_hoy, fr) * k)
+}
+
+/// Ritmo diario (% semanal por día) estimado por peso de los cubos de todos los equipos; None sin cubos
+/// o sin calibración válida (menos de 3 días con % y peso).
+pub fn ritmo_dia_peso(muestras: &[Muestra], pesos: &[(f64, f64)], reset: f64, ahora: f64) -> Option<f64> {
+    if pesos.is_empty() {
+        return None;
+    }
+    let ini_sem = reset - SEMANA;
+    let hoy0 = ini_sem + ((ahora - ini_sem) / DIA).floor() * DIA;
+    let fd = (ahora - hoy0) / DIA;
+    let pcts = gastos_previos_alineados(muestras, reset, ahora);
+    let pw = pesos_por_ventana(pesos, hoy0, DIA, 7);
+    let k = calibrar_k(&pcts, &pw, 3)?;
+    let primero = pesos.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let recortados: Vec<f64> = (1..=7usize)
+        .filter(|i| hoy0 - (*i as f64 - 1.0) * DIA > primero)
+        .map(|i| pw[i - 1])
+        .collect();
+    ritmo_por_peso(&recortados, peso_actual(pesos, hoy0, ahora), fd, Some(k))
+}
+
+/// (% final, peso, reset) de cada ventana de 5 h anterior con consumo, de la más reciente a la más antigua.
+/// Agrupa como `previos_5h`; el peso es el de los cubos de `[reset - 5 h, reset)` de cada ventana.
+pub fn ventanas_5h_con_peso(
+    muestras5: &[Muestra],
+    pesos: &[(f64, f64)],
+    reset: f64,
+) -> Vec<(f64, f64, f64)> {
+    let mut orden: Vec<&Muestra> = muestras5.iter().collect();
+    orden.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.total_cmp(&b.0)));
+    let mut vent: Vec<(f64, f64)> = Vec::new(); // (% final, reset)
+    for m in orden {
+        if m.1 >= reset - 600.0 {
+            break;
+        }
+        match vent.last_mut() {
+            Some(u) if m.1 - u.1 <= 600.0 => *u = (m.2, m.1),
+            _ => vent.push((m.2, m.1)),
+        }
+    }
+    vent.into_iter()
+        .rev()
+        .filter(|(p, _)| *p > 0.0)
+        .map(|(p, w)| {
+            let peso = pesos
+                .iter()
+                .filter(|(i, _)| *i >= w - CINCO_HORAS && *i < w)
+                .map(|(_, x)| x)
+                .sum();
+            (p, peso, w)
+        })
+        .collect()
+}
+
+/// Ritmo de la ventana de 5 h estimado por peso; None sin cubos o sin calibración válida.
+/// Descarta las ventanas anteriores al primer cubo (contarían peso 0).
+pub fn ritmo_5h_peso(
+    muestras5: &[Muestra],
+    pesos: &[(f64, f64)],
+    reset: f64,
+    ahora: f64,
+    fr: f64,
+) -> Option<f64> {
+    if pesos.is_empty() {
+        return None;
+    }
+    let primero = pesos.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let pares: Vec<(f64, f64, f64)> = ventanas_5h_con_peso(muestras5, pesos, reset)
+        .into_iter()
+        .filter(|(_, _, w)| *w - CINCO_HORAS >= primero)
+        .collect();
+    let pcts: Vec<f64> = pares.iter().map(|p| p.0).collect();
+    let pw: Vec<f64> = pares.iter().map(|p| p.1).collect();
+    let k = calibrar_k(&pcts, &pw, 3);
+    let peso_ahora = peso_actual(pesos, reset - CINCO_HORAS, ahora);
+    ritmo_por_peso(&pw, peso_ahora, fr, k)
 }
 
 /// % final de cada ventana de 5 h anterior a la actual en la que hubo consumo, de la más reciente a la más antigua.
@@ -475,7 +613,12 @@ fn cerrar_nivel(mut d: EstadoVentana) -> EstadoVentana {
 }
 
 /// Ventana semanal: hoy, resto de la semana y cuándo se acabaría. `hist` es el historial del % semanal.
-pub fn calcular_semanal(v: Option<&Ventana>, hist: &[Muestra], ahora: f64) -> EstadoVentana {
+pub fn calcular_semanal(
+    v: Option<&Ventana>,
+    hist: &[Muestra],
+    pesos: &[(f64, f64)],
+    ahora: f64,
+) -> EstadoVentana {
     let res = ritmo(v, SEMANA, ahora);
     let mut d = base_estado(res, v);
     if let (Some(r), Some(v)) = (res, v) {
@@ -487,7 +630,8 @@ pub fn calcular_semanal(v: Option<&Ventana>, hist: &[Muestra], ahora: f64) -> Es
         } else {
             pct_en(hist, reset, reset - SEMANA + dia as f64 * DIA)
         };
-        let est = estimar_hoy(pct, reset, ahora, base, &gastos_previos(hist, reset, ahora));
+        let rp = ritmo_dia_peso(hist, pesos, reset, ahora);
+        let est = estimar_hoy(pct, reset, ahora, base, &gastos_previos(hist, reset, ahora), rp);
         if let Some(e) = &est {
             d.fin = Some((pct + (e.estimado - e.gastado).max(0.0)).min(100.0));
             d.riesgo = e.riesgo;
@@ -513,13 +657,21 @@ pub fn calcular_semanal(v: Option<&Ventana>, hist: &[Muestra], ahora: f64) -> Es
 }
 
 /// Ventana de 5 h. `hist5` es el historial del % de 5 h.
-pub fn calcular_cinco(v: Option<&Ventana>, hist5: &[Muestra], ahora: f64) -> EstadoVentana {
+pub fn calcular_cinco(
+    v: Option<&Ventana>,
+    hist5: &[Muestra],
+    pesos: &[(f64, f64)],
+    ahora: f64,
+) -> EstadoVentana {
     let res = ritmo(v, CINCO_HORAS, ahora);
     let mut d = base_estado(res, v);
     if let (Some(r), Some(v)) = (res, v) {
         let previos = previos_5h(hist5, v.resets_at.unwrap_or(0.0));
         let fr = r.esperado / 100.0;
-        let proy = if previos.is_empty() {
+        let rp = ritmo_5h_peso(hist5, pesos, v.resets_at.unwrap_or(0.0), ahora, fr);
+        let proy = if let Some(r5) = rp {
+            Some(r.pct + (1.0 - fr) * r5)
+        } else if previos.is_empty() {
             proyeccion(r.pct, r.esperado)
         } else {
             Some(r.pct + (1.0 - fr) * ritmo_medio(&previos, r.pct, fr))
